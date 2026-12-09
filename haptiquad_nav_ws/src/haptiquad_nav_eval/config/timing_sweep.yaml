@@ -48,12 +48,14 @@ robot_width_m: 0.50
 # circumvent" falls inside the tested range rather than off one end.
 lengths_robot_widths: [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0]
 
-# Mass/mu for the MOVABLE arm: 20kg, mu 0.2 (mu*m*g = 39N), clearly movable.
-# timing_final used 15kg, mu 0.1 (15N): only just above the 12N contact
-# threshold, which at the hardware probe speed (0.12 m/s) may slide away
-# without contact ever being confirmed (hardware: plastic box +10kg on the
-# platform, ~15N, never detected).
-movable_mass_kg: 20.0
+# Mass/mu for the MOVABLE arm: 10kg, mu 0.2 (mu*m*g = 20N): above the 12N
+# contact threshold, and slides reliably at the 0.12 m/s push (smoke test
+# 2026-12-09: MOVABLE at ~22N for 0.5 and 4 m lengths). 20kg mu 0.2 (39N)
+# often did not break free at 0.12 m/s in Gazebo (crept while the force rose
+# to 100N -> SOLID, 5/6 timing trials), although it slid in the tuning setup.
+# timing_final (0.4 m/s) used 15kg, mu 0.1 (15N): too close to the contact
+# threshold at 0.12 m/s (hardware: ~15N plastic box never detected).
+movable_mass_kg: 10.0
 movable_mu: 0.2
 
 # Mass/mu for the SOLID arm (and reused for the CLASSICAL arm's object, even
