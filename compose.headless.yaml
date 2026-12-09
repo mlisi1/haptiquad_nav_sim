@@ -1,6 +1,10 @@
-# Headless variant of compose.yaml for hosts without an X display or an NVIDIA
-# container runtime -- e.g. the laptop's rootless-Docker "sims" user (lapsim).
-# gzserver renders on the CPU into Xvfb :99 (docker/Dockerfile.headless).
+# Headless variant of compose.yaml for hosts without an X display or the NVIDIA
+# Docker runtime -- e.g. the laptop's rootless-Docker "sims" user (lapsim).
+# The GPU comes in through CDI (nvidia.com/gpu=all; needs /etc/cdi/nvidia.yaml
+# on the host); gzserver's GLX calls go to it through VirtualGL's EGL back end,
+# with Xvfb :99 as the X display (docker/Dockerfile.headless). No GPU: drop
+# the devices entry and the LD_PRELOAD/VGL_* variables; Mesa then renders on
+# the CPU (much slower).
 #   docker compose -f compose.headless.yaml build && docker compose -f compose.headless.yaml up -d
 # tools/run_sweep.sh and run_all_sweeps.sh use it when COMPOSE_FILE=compose.headless.yaml.
 #
@@ -22,7 +26,12 @@ services:
     environment:
       HOME: /home/anydev
       DISPLAY: ":99"
-      LIBGL_ALWAYS_SOFTWARE: "1"
+      NVIDIA_DRIVER_CAPABILITIES: all
+      # What vglrun sets, for every process (only gzserver uses GL).
+      LD_PRELOAD: "libdlfaker.so:libvglfaker.so"
+      VGL_DISPLAY: egl
+    devices:
+      - nvidia.com/gpu=all
     volumes:
       - ./haptiquad_nav_ws:/home/anydev/anymal_ws
       - /etc/localtime:/etc/localtime:ro
