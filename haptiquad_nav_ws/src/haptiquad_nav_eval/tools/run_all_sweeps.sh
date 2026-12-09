@@ -19,8 +19,11 @@
 #   run_all_sweeps.sh smoke    # ~12 trials per sweep, tags <tag>_smoke (~30 min)
 #   run_all_sweeps.sh full     # timing -> mass -> tuning, tags from the yaml files
 #   run_all_sweeps.sh status   # progress / ETA of every runner-managed tag
+#   run_all_sweeps.sh stop     # stop whatever sweep is running (from any shell)
 #
-# Each sweep resumes where it stopped (rerun the same command after a reboot
+# Stop with `run_all_sweeps.sh stop`, then Ctrl-C the run_all_sweeps.sh shell
+# (Ctrl-C alone, e.g. under `| tee`, can leave the stack in the container
+# running). Each sweep resumes where it stopped (rerun the same command after a reboot
 # or Ctrl-C); a finished tag is skipped. Results: haptiquad_nav_ws/src/
 # haptiquad_nav_eval/.results/<tag>/ (csv/, plots/, runner_logs/). Copy those
 # directories back to the original machine.
@@ -77,5 +80,18 @@ case "${1:-}" in
   smoke)  sweeps SMOKE_TRIALS="${SMOKE_TRIALS:-12}" ;;
   full)   sweeps ;;
   status) "$run" status ;;
-  *) echo "usage: $0 <setup|smoke|full|status>" >&2; exit 2 ;;
+  stop)
+    # The inner runner (in the container, pid: host) writes its pid per tag;
+    # SIGINT makes it tear the stack down cleanly. Later sweeps of a running
+    # run_all_sweeps.sh would still start: Ctrl-C that shell too.
+    found=0
+    for f in "$script_dir"/../.results/*/runner_logs/inner.pid; do
+      [[ -f $f ]] || continue
+      p=$(cat "$f")
+      if [[ $(cat /proc/$p/cmdline 2>/dev/null | tr '\0' ' ') == *"run_sweep.sh --inner"* ]]; then
+        log "stopping $(basename "$(dirname "$(dirname "$f")")") (pid $p)"; kill -INT "$p"; found=1
+      fi
+    done
+    (( found )) || log "no running sweep" ;;
+  *) echo "usage: $0 <setup|smoke|full|status|stop>" >&2; exit 2 ;;
 esac
