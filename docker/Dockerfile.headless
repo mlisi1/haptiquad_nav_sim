@@ -1,0 +1,11 @@
+# Headless variant for hosts without an X display or GPU runtime (e.g. a
+# rootless-Docker sims user): gzserver renders the depth cameras and lidar on
+# the CPU (Mesa llvmpipe) into a virtual Xvfb display started by the
+# entrypoint. Built on top of the normal image.
+FROM haptiquad_nav_sim:latest
+USER root
+RUN apt-get update && apt-get install -y --no-install-recommends xvfb \
+ && rm -rf /var/lib/apt/lists/*
+COPY docker/headless_entrypoint.sh /usr/local/bin/headless_entrypoint.sh
+RUN chmod 755 /usr/local/bin/headless_entrypoint.sh
+ENTRYPOINT ["/usr/local/bin/headless_entrypoint.sh"]

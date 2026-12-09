@@ -1,0 +1,3 @@
+# The images copy nothing but docker/; keep the build context small.
+*
+!docker/

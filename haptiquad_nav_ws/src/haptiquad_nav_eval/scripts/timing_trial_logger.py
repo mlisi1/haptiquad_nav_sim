@@ -37,7 +37,7 @@ import rospy
 
 from std_msgs.msg import String
 from haptiquad_nav_eval.msg import TimingTrialStart
-from haptiquad_nav_eval.trial_core import GoalCompletionWatcher, SimHealthMonitor
+from haptiquad_nav_eval.trial_core import GoalCompletionWatcher, SimHealthMonitor, DecisionWatcher
 
 
 def _default_results_dir():
@@ -55,6 +55,9 @@ SUMMARY_FIELDS = [
     'total_time_s', 't_pre_contact_s', 't_probe_to_classify_exit_s',
     't_backup_s', 't_post_classify_to_finish_s',
     'classified_label', 'end_reason', 'final_state',
+    # From /haptiquad_nav/classification_decision (see trial_logger.py).
+    'classification_decision', 'decision_label', 'decision_force_n',
+    'decision_classify_s', 'decision_detail',
     # Set by SimHealthMonitor (trial_core.py) if a Gazebo physics
     # explosion/teleport, tip-over, out-of-range height, or a stall was
     # detected during the trial -- empty string if clean. Excluded from
@@ -77,6 +80,9 @@ class TimingTrialLogger:
 
         self._watcher = GoalCompletionWatcher(goal_tolerance_m, goal_settle_time)
         self._health = SimHealthMonitor()
+        self._decision = DecisionWatcher()
+        self._classification_decision = rospy.get_param(
+            '/contact_probe_manager/classification_decision', 'window')
 
         self._trial = None
         self._finished_current = True   # no trial in flight yet
@@ -123,6 +129,7 @@ class TimingTrialLogger:
 
         self._watcher.arm(msg.goal_x, msg.goal_y)
         self._health.arm()
+        self._decision.arm()
 
         if self._watchdog_timer is not None:
             self._watchdog_timer.shutdown()
@@ -201,6 +208,11 @@ class TimingTrialLogger:
         else:
             classified_label = 'INCOMPLETE'
 
+        if self._t_classify_exit is not None:
+            dec_label, dec_force, dec_s, dec_detail = self._decision.get()
+        else:
+            dec_label, dec_force, dec_s, dec_detail = '', NAN, NAN, ''
+
         t_goal_sent = trial.header.stamp.to_sec()
         t_finish = rospy.Time.now().to_sec()
         post_classify_start = (self._t_backup_exit if self._t_backup_exit is not None
@@ -235,6 +247,9 @@ class TimingTrialLogger:
             'classified_label': classified_label,
             'end_reason': end_reason,
             'final_state': self._state,
+            'classification_decision': self._classification_decision,
+            'decision_label': dec_label, 'decision_force_n': dec_force,
+            'decision_classify_s': dec_s, 'decision_detail': dec_detail,
             'sim_anomaly': self._health.anomaly() or '',
         }
 

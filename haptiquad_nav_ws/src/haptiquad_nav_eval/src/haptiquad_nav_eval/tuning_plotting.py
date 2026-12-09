@@ -28,7 +28,11 @@ of that parameter in a balanced design. (Older one-at-a-time sweeps, e.g.
 tuning_sweep_01, also plot correctly this way, since every row logged every
 parameter's actual value.) Interactions are what combo_ranking is for.
 
-For each of the six tunable contact-probe parameters, two files:
+The swept parameters are read from <tag_dir>/tuning_sweep_config.yaml
+(sweep_params, written by the orchestrator); older runs without it fall back
+to the six window-rule parameters of tuning_sweep_02.
+
+For each swept contact-probe parameter, two files:
   time_vs_<param>.png         — the metric this sweep chiefly exists to
                                  characterize: time to DECISION
                                  (classify_time window itself), time
@@ -50,15 +54,21 @@ Plus:
                                  probe-to-decision time; the CSV ranks them
                                  (most accurate first, then fastest). This is
                                  the table to pick the final parameters from.
-  solid_accuracy_interactions.png
-                              — SOLID-arm accuracy heatmaps: probe_speed x
-                                 contact_hold_time, then classify_time x
-                                 contact_hold_time per probe_speed (the
-                                 interactions the main-effect curves hide).
+  <arm>_accuracy_interactions.png (movable and solid)
+                              — per-arm accuracy heatmaps: probe_speed x
+                                 contact_hold_time, then one panel per
+                                 probe_speed (default classify_time x
+                                 contact_hold_time; configurable) -- the
+                                 interactions the main-effect curves hide.
+                                 With the 'window' rule the unsafe errors are
+                                 on the solid arm; with 'event' a movable
+                                 object that never advances in time is called
+                                 SOLID on timeout, so both arms matter.
   accuracy_vs_contact_latency.png / .csv
-                              — SOLID accuracy vs. contact-onset -> decision
-                                 latency per (speed, hold, classify, settle)
-                                 cell, current yaml vs. selected marked.
+                              — accuracy (configurable: both arms, solid or
+                                 movable) vs. contact-onset -> decision
+                                 latency per parameter cell, highlighted
+                                 cells marked.
 And one whole-sweep sanity check:
   diagnostics_over_sweep.png  — loop rate / wrench latency vs. trial_id, to
                                  confirm contact_probe_manager stayed healthy
@@ -85,10 +95,14 @@ except ImportError:
 ARM_COLORS = {'movable': 'tab:green', 'solid': 'tab:red'}
 ARM_ORDER = ('movable', 'solid')
 
+# tuning_sweep_02 ('window' rule); newer runs list theirs in
+# tuning_sweep_config.yaml (see sweep_params_for()).
 SWEEP_PARAMS = [
     'probe_speed', 'probe_distance', 'contact_hold_time',
     'classify_time', 'classification_force_settle_time', 'wrench_filter_window',
 ]
+# Parameters pooled when grouping into cells (barely move timing/accuracy).
+POOLED_PARAMS = ('probe_distance', 'wrench_filter_window')
 
 PARAM_LABELS = {
     'probe_speed': 'probe_speed (m/s)',
@@ -97,7 +111,24 @@ PARAM_LABELS = {
     'classify_time': 'classify_time (s)',
     'classification_force_settle_time': 'classification_force_settle_time (s)',
     'wrench_filter_window': 'wrench_filter_window (samples)',
+    'classification_force_avg_time': 'classification_force_avg_time (s)',
+    'classification_max_force_rate': 'classification_max_force_rate (N/s)',
+    'classification_advance_fraction': 'classification_advance_fraction',
+    'classification_timeout': 'classification_timeout (s)',
 }
+
+
+def _sweep_config(tag_dir):
+    path = os.path.join(tag_dir, 'tuning_sweep_config.yaml')
+    if not os.path.exists(path):
+        return {}
+    import yaml
+    with open(path) as f:
+        return yaml.safe_load(f) or {}
+
+
+def sweep_params_for(tag_dir):
+    return list(_sweep_config(tag_dir).get('sweep_params') or SWEEP_PARAMS)
 
 
 # ── Default configuration ────────────────────────────────────────────────────
@@ -107,7 +138,8 @@ PARAM_LABELS = {
 # functions at call time except via the `cfg` argument they're passed -- see
 # plot_config.load_or_init_config()'s docstring.
 
-def default_config():
+def default_config(sweep_params=None, decision='window'):
+    sweep_params = list(sweep_params or SWEEP_PARAMS)
     cfg = {
         'outlier_filter': {
             'enabled': True,
@@ -122,7 +154,7 @@ def default_config():
             'min_group_size': 3,
         },
     }
-    for param in SWEEP_PARAMS:
+    for param in sweep_params:
         xlabel = PARAM_LABELS.get(param, param)
         cfg['time_vs_%s' % param] = {
             'figsize': [8, 11],
@@ -162,33 +194,55 @@ def default_config():
         'ylabel': 'fraction correctly classified (both arms)',
         'title': 'Parameter combinations: accuracy vs. classification time',
     }
-    cfg['solid_accuracy_interactions'] = {
-        'figsize': [15, 4.5],
-        'dpi': 150,
-        'cmap': 'RdYlGn',
-        'title': 'SOLID-arm accuracy (fraction classified SOLID); cell text = accuracy / n trials',
-    }
-    cfg['accuracy_vs_contact_latency'] = {
-        'figsize': [8, 6],
-        'dpi': 150,
-        # The parameters that barely matter (probe_distance,
-        # wrench_filter_window) are pooled, so each point is one
-        # (probe_speed, contact_hold_time, classify_time, settle_time) cell.
-        'group_params': ['probe_speed', 'contact_hold_time', 'classify_time',
-                         'classification_force_settle_time'],
-        # Highlighted points: {label: {param: value, ...}} over group_params.
-        'highlight': {
+    # Heatmap layout: panel 0 = row x col over everything; then one panel per
+    # value of panel_by showing panel_row x panel_col.
+    panel_row = ('classification_max_force_rate' if 'classification_max_force_rate' in sweep_params
+                 else 'classify_time')
+    for arm in ARM_ORDER:
+        cfg['%s_accuracy_interactions' % arm] = {
+            'figsize': [15, 4.5],
+            'dpi': 150,
+            'cmap': 'RdYlGn',
+            'vmin': 0.5,
+            'row': 'probe_speed', 'col': 'contact_hold_time',
+            'panel_by': 'probe_speed', 'panel_row': panel_row, 'panel_col': 'contact_hold_time',
+            'title': '%s-arm accuracy (fraction classified %s); cell text = accuracy / n trials'
+                     % (arm.upper(), _expected_label(arm)),
+        }
+    group = [p for p in sweep_params if p not in POOLED_PARAMS]
+    if decision == 'event':
+        highlight = {
+            'hardware (0.12/0.4/0.6)': {'probe_speed': 0.12, 'contact_hold_time': 0.4,
+                                        'classify_time': 0.6,
+                                        'classification_force_avg_time': 0.4,
+                                        'classification_max_force_rate': 20.0},
+        }
+        metric = 'accuracy'
+    else:
+        highlight = {
             'baseline (0.3/1.0/0.6/0.2)': {'probe_speed': 0.3, 'contact_hold_time': 1.0,
                                            'classify_time': 0.6,
                                            'classification_force_settle_time': 0.2},
             'selected (0.4/0.4/0.6/0.2)': {'probe_speed': 0.4, 'contact_hold_time': 0.4,
                                            'classify_time': 0.6,
                                            'classification_force_settle_time': 0.2},
-        },
+        }
+        metric = 'solid_accuracy'
+    cfg['accuracy_vs_contact_latency'] = {
+        'figsize': [8, 6],
+        'dpi': 150,
+        # Each point is one cell of these parameters (the others pooled).
+        'group_params': group,
+        # 'accuracy' (both arms) | 'solid_accuracy' | 'movable_accuracy'
+        'metric': metric,
+        # Highlighted points: {label: {param: value, ...}} over group_params.
+        'highlight': {k: {p: v for p, v in sel.items() if p in group}
+                      for k, sel in highlight.items()},
         'xlabel': 'median time CONTACT-onset to DECISION, correct trials (s)',
-        'ylabel': 'SOLID-arm accuracy',
-        'title': 'Safety vs. latency per parameter cell\n'
-                 '(probe_distance and wrench_filter_window pooled)',
+        'ylabel': {'accuracy': 'accuracy (both arms)', 'solid_accuracy': 'SOLID-arm accuracy',
+                   'movable_accuracy': 'MOVABLE-arm accuracy'}[metric],
+        'title': 'Safety vs. latency per parameter cell\n(%s pooled)'
+                 % ' and '.join(p for p in sweep_params if p in POOLED_PARAMS) or '-',
     }
     cfg['diagnostics_over_sweep'] = {
         'figsize': [8, 6],
@@ -359,7 +413,7 @@ def plot_combo_ranking(df, out_path, cfg):
         incomplete=('classified_label', lambda s: int((s == 'INCOMPLETE').sum())),
         mean_time_s=('t_probe_to_classify_exit_s', 'mean'),
         max_time_s=('t_probe_to_classify_exit_s', 'max'),
-        **{p: (p, 'first') for p in SWEEP_PARAMS})
+        **{p: (p, 'first') for p in cfg.get('sweep_params', SWEEP_PARAMS) if p in df.columns})
     agg = agg.sort_values(['accuracy', 'mean_time_s'], ascending=[False, True])
     agg.to_csv(os.path.splitext(out_path)[0] + '.csv')
 
@@ -382,11 +436,11 @@ def plot_combo_ranking(df, out_path, cfg):
     plt.close(fig)
 
 
-def _heatmap(ax, d, row, col, cmap):
-    """Solid accuracy over (row, col), cell text = accuracy / n."""
+def _heatmap(ax, d, row, col, cmap, vmin=0.5):
+    """Accuracy over (row, col), cell text = accuracy / n."""
     acc = d.pivot_table('correct', row, col, aggfunc='mean').sort_index()
     n = d.pivot_table('correct', row, col, aggfunc='size').reindex_like(acc)
-    im = ax.imshow(acc.values, cmap=cmap, vmin=0.5, vmax=1.0, aspect='auto', origin='lower')
+    im = ax.imshow(acc.values, cmap=cmap, vmin=vmin, vmax=1.0, aspect='auto', origin='lower')
     for i in range(acc.shape[0]):
         for j in range(acc.shape[1]):
             if not np.isnan(acc.values[i, j]):
@@ -401,25 +455,28 @@ def _heatmap(ax, d, row, col, cmap):
     return im
 
 
-def plot_solid_accuracy_interactions(df, out_path, cfg):
+def plot_accuracy_interactions(df, arm, out_path, cfg):
     """The main-effect curves in time_vs_<param> average over every other
-    parameter; SOLID misclassification (the unsafe direction -- the movable
-    arm is ~100% everywhere) is an interaction, chiefly probe_speed x
-    contact_hold_time. Panel 1: speed x hold; then one hold x classify_time
-    panel per probe_speed."""
-    d = df[df['trial_mode'] == 'solid'].assign(
-        correct=lambda x: (x['classified_label'] == 'SOLID').astype(float))
+    parameter; misclassifications are interactions. Panel 0: row x col over
+    everything; then one panel_row x panel_col panel per panel_by value."""
+    d = df[df['trial_mode'] == arm].assign(
+        correct=lambda x: (x['classified_label'] == _expected_label(arm)).astype(float))
     if d.empty:
-        raise ValueError('no solid rows')
-    speeds = sorted(d['probe_speed'].dropna().unique())
-    fig, axes = plt.subplots(1, 1 + len(speeds), figsize=cfg.get('figsize', [15, 4.5]),
+        raise ValueError('no %s rows' % arm)
+    keys = [cfg.get(k) for k in ('row', 'col', 'panel_by', 'panel_row', 'panel_col')]
+    missing = [k for k in keys if k not in d.columns]
+    if missing:
+        raise ValueError('columns not in summary: %s' % missing)
+    row, col, panel_by, panel_row, panel_col = keys
+    values = sorted(d[panel_by].dropna().unique())
+    fig, axes = plt.subplots(1, 1 + len(values), figsize=cfg.get('figsize', [15, 4.5]),
                              gridspec_kw={'wspace': 0.35})
-    cmap = cfg.get('cmap', 'RdYlGn')
-    im = _heatmap(axes[0], d, 'probe_speed', 'contact_hold_time', cmap)
-    axes[0].set_title('all classify/settle values', fontsize=9)
-    for ax, s in zip(axes[1:], speeds):
-        _heatmap(ax, d[d['probe_speed'] == s], 'classify_time', 'contact_hold_time', cmap)
-        ax.set_title('probe_speed = %g m/s' % s, fontsize=9)
+    cmap, vmin = cfg.get('cmap', 'RdYlGn'), cfg.get('vmin', 0.5)
+    im = _heatmap(axes[0], d, row, col, cmap, vmin)
+    axes[0].set_title('all other values pooled', fontsize=9)
+    for ax, v in zip(axes[1:], values):
+        _heatmap(ax, d[d[panel_by] == v], panel_row, panel_col, cmap, vmin)
+        ax.set_title('%s = %g' % (panel_by, v), fontsize=9)
     fig.colorbar(im, ax=list(axes), shrink=0.8)
     fig.suptitle(cfg.get('title', ''))
     fig.savefig(out_path, dpi=cfg.get('dpi', 150), bbox_inches='tight')
@@ -433,8 +490,11 @@ def plot_accuracy_vs_contact_latency(df, out_path, cfg):
     probe-entry: probe-entry -> decision is dominated by approach / push
     travel (bimodal, ~1 s vs ~7-8 s), not by these parameters. Writes the
     table next to the plot as accuracy_vs_contact_latency.csv."""
-    keys = cfg.get('group_params', ['probe_speed', 'contact_hold_time', 'classify_time',
-                                    'classification_force_settle_time'])
+    keys = [k for k in cfg.get('group_params', ['probe_speed', 'contact_hold_time',
+                                                'classify_time',
+                                                'classification_force_settle_time'])
+            if k in df.columns]
+    metric = cfg.get('metric', 'solid_accuracy')
     d = df.assign(correct=df['classified_label'] == df['trial_mode'].map(_expected_label),
                   latency=df['t_classify_exit'] - df['t_contact_onset'])
     rows = []
@@ -442,11 +502,12 @@ def plot_accuracy_vs_contact_latency(df, out_path, cfg):
         solid = g[g['trial_mode'] == 'solid']
         ok = g[g['correct']]
         rows.append(dict(zip(keys, vals), n=len(g), n_solid=len(solid),
+                         accuracy=g['correct'].mean(),
                          solid_accuracy=solid['correct'].mean(),
                          movable_accuracy=g[g['trial_mode'] == 'movable']['correct'].mean(),
                          latency_median_s=ok['latency'].median(),
                          latency_max_s=ok['latency'].max()))
-    agg = pd.DataFrame(rows).sort_values(['solid_accuracy', 'latency_median_s'],
+    agg = pd.DataFrame(rows).sort_values([metric, 'latency_median_s'],
                                          ascending=[False, True])
     agg.to_csv(os.path.splitext(out_path)[0] + '.csv', index=False)
 
@@ -454,15 +515,15 @@ def plot_accuracy_vs_contact_latency(df, out_path, cfg):
     speeds = sorted(agg['probe_speed'].unique())
     for s, c in zip(speeds, plt.cm.viridis(np.linspace(0, 0.85, len(speeds)))):
         sub = agg[agg['probe_speed'] == s]
-        ax.scatter(sub['latency_median_s'], sub['solid_accuracy'], s=22, alpha=0.7,
+        ax.scatter(sub['latency_median_s'], sub[metric], s=22, alpha=0.7,
                    color=c, label='probe_speed %g' % s)
     for (label, sel), m in zip(cfg.get('highlight', {}).items(), ['s', '*']):
         mask = np.logical_and.reduce([np.isclose(agg[k], v) for k, v in sel.items()])
         hit = agg[mask]
         if not hit.empty:
-            ax.scatter(hit['latency_median_s'], hit['solid_accuracy'], s=220, marker=m,
+            ax.scatter(hit['latency_median_s'], hit[metric], s=220, marker=m,
                        facecolors='none', edgecolors='k', linewidths=1.5,
-                       label='%s: %.2f, %.2f s' % (label, hit['solid_accuracy'].iloc[0],
+                       label='%s: %.2f, %.2f s' % (label, hit[metric].iloc[0],
                                                    hit['latency_median_s'].iloc[0]))
     ax.set_xlabel(cfg.get('xlabel', ''))
     ax.set_ylabel(cfg.get('ylabel', ''))
@@ -536,7 +597,10 @@ def generate_all(tag_dir):
     errors) where written is a list of file paths and errors is a list of
     (filename, exception) tuples -- one bad/missing column skips only that
     plot, mirroring plotting.py's generate_all()."""
-    config = load_or_init_config(tag_dir, default_config())
+    sweep_params = sweep_params_for(tag_dir)
+    decision = _sweep_config(tag_dir).get('classification_decision', 'window')
+    config = load_or_init_config(tag_dir, default_config(sweep_params, decision))
+    config.setdefault('combo_ranking', {})['sweep_params'] = sweep_params
     df = _load_summary(tag_dir, config)
     plots_dir = os.path.join(tag_dir, 'plots')
     os.makedirs(plots_dir, exist_ok=True)
@@ -552,7 +616,7 @@ def generate_all(tag_dir):
         except Exception as e:
             errors.append((filename, e))
 
-    for param in SWEEP_PARAMS:
+    for param in sweep_params:
         _run('time_vs_%s.png' % param, plot_time_vs_param, param)
         _run('diagnostics_vs_%s.png' % param, plot_diagnostics_vs_param, param)
     raw = pd.read_csv(os.path.join(tag_dir, 'csv', 'summary.csv'))
@@ -565,7 +629,8 @@ def generate_all(tag_dir):
         written.append(os.path.join(plots_dir, 'combo_ranking.png'))
     except Exception as e:
         errors.append(('combo_ranking.png', e))
-    _run('solid_accuracy_interactions.png', plot_solid_accuracy_interactions)
+    for arm in ARM_ORDER:
+        _run('%s_accuracy_interactions.png' % arm, plot_accuracy_interactions, arm)
     _run('accuracy_vs_contact_latency.png', plot_accuracy_vs_contact_latency)
     _run('diagnostics_over_sweep.png', plot_diagnostics_over_sweep)
 

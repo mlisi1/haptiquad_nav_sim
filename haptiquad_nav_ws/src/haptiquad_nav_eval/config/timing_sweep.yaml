@@ -14,7 +14,9 @@
 # well inside each class by the mass/mu sweep -- length is the only swept
 # variable here.
 
-experiment_tag: "timing_sweep_01"
+# timing_final: 'window' rule (the first paper runs). timing_event: the
+# 'event' rule and hardware speeds now in contact_probe.yaml.
+experiment_tag: "timing_event"
 
 # ── Fixed object properties ──────────────────────────────────────────────
 # size_y (lateral length, perpendicular to the approach direction) is the
@@ -46,11 +48,13 @@ robot_width_m: 0.50
 # circumvent" falls inside the tested range rather than off one end.
 lengths_robot_widths: [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0]
 
-# Mass/mu for the MOVABLE arm -- matches movable_box_* in
-# mixed_obstacles_test.world / cube_light_* in contact_classification_test.world,
-# both confirmed MOVABLE across the whole mass/mu sweep.
-movable_mass_kg: 15.0
-movable_mu: 0.1
+# Mass/mu for the MOVABLE arm: 20kg, mu 0.2 (mu*m*g = 39N), clearly movable.
+# timing_final used 15kg, mu 0.1 (15N): only just above the 12N contact
+# threshold, which at the hardware probe speed (0.12 m/s) may slide away
+# without contact ever being confirmed (hardware: plastic box +10kg on the
+# platform, ~15N, never detected).
+movable_mass_kg: 20.0
+movable_mu: 0.2
 
 # Mass/mu for the SOLID arm (and reused for the CLASSICAL arm's object, even
 # though probing is bypassed for it -- if the bypass ever failed for any

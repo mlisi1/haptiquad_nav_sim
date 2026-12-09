@@ -22,6 +22,9 @@
        roslaunch haptiquad_nav_eval eval_tuning_sweep.launch tag:=tuning_run_2026_09_02 -->
   <arg name="tag" default=""/>
   <param name="experiment_tag" value="$(arg tag)" if="$(eval tag != '')"/>
+  <!-- Smoke test: run about this many trials spread over the sweep (0 = all). -->
+  <arg name="smoke_trials" default="0"/>
+  <param name="smoke_trials" value="$(arg smoke_trials)"/>
 
   <!-- Optional Gazebo speed-up override, e.g.:
        roslaunch haptiquad_nav_eval eval_tuning_sweep.launch speed_factor:=2.0

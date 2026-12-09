@@ -1,0 +1,30 @@
+# Headless variant of compose.yaml for hosts without an X display or an NVIDIA
+# container runtime -- e.g. the laptop's rootless-Docker "sims" user (lapsim).
+# gzserver renders on the CPU into Xvfb :99 (docker/Dockerfile.headless).
+#   docker compose -f compose.headless.yaml build && docker compose -f compose.headless.yaml up -d
+# tools/run_sweep.sh and run_all_sweeps.sh use it when COMPOSE_FILE=compose.headless.yaml.
+#
+# Runs as container root: with rootless Docker, container root is the host user
+# that owns the bind-mounted workspace, so builds and results stay writable and
+# owned by that user on the host. HOME stays /home/anydev (the image's setup).
+services:
+  haptiquad_nav_sim:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.headless
+      network: host
+    image: haptiquad_nav_sim_headless:latest
+    container_name: haptiquad_nav_sim
+    network_mode: host
+    ipc: host
+    pid: host
+    user: root
+    environment:
+      HOME: /home/anydev
+      DISPLAY: ":99"
+      LIBGL_ALWAYS_SOFTWARE: "1"
+    volumes:
+      - ./haptiquad_nav_ws:/home/anydev/anymal_ws
+      - /etc/localtime:/etc/localtime:ro
+    stdin_open: true
+    tty: true

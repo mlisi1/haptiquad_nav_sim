@@ -46,7 +46,7 @@ import tf.transformations
 from geometry_msgs.msg import PoseWithCovarianceStamped
 from diagnostic_msgs.msg import DiagnosticArray
 from haptiquad_nav_eval.msg import TuningTrialStart
-from haptiquad_nav_eval.trial_core import ClassificationWatcher, SimHealthMonitor
+from haptiquad_nav_eval.trial_core import ClassificationWatcher, SimHealthMonitor, DecisionWatcher
 
 
 def _default_results_dir():
@@ -61,6 +61,10 @@ SUMMARY_FIELDS = [
     'combo_id',
     'probe_speed', 'probe_distance', 'contact_hold_time', 'classify_time',
     'classification_force_settle_time', 'wrench_filter_window',
+    'classification_force_avg_time', 'classification_max_force_rate',
+    'classification_advance_fraction', 'classification_timeout',
+    'classification_decision', 'decision_label', 'decision_force_n',
+    'decision_classify_s', 'decision_detail',
     't_goal_sent', 't_probe_entry', 't_contact_onset',
     't_classify_entry', 't_classify_exit',
     't_probe_to_classify_exit_s', 'time_to_decision_s',
@@ -91,6 +95,9 @@ class TuningTrialLogger:
 
         self._watcher = ClassificationWatcher()
         self._health = SimHealthMonitor()
+        self._decision = DecisionWatcher()
+        self._classification_decision = rospy.get_param(
+            '/contact_probe_manager/classification_decision', 'window')
 
         self._trial = None
         self._recording = False
@@ -151,6 +158,7 @@ class TuningTrialLogger:
         self._finished_current = False
         self._watcher.arm()
         self._health.arm()
+        self._decision.arm()
         self._peak_roll_deg = 0.0
         self._peak_pitch_deg = 0.0
         self._loop_rates = []
@@ -218,6 +226,11 @@ class TuningTrialLogger:
         else:
             classified_label = 'INCOMPLETE'   # watchdog fired before CONTACT_PROBE was ever seen
 
+        if self._watcher.t_classify_exit is not None:
+            dec_label, dec_force, dec_s, dec_detail = self._decision.get()
+        else:
+            dec_label, dec_force, dec_s, dec_detail = '', NAN, NAN, ''
+
         t_goal_sent = trial.header.stamp.to_sec()
         t_probe_entry = self._watcher.t_probe_entry
         t_classify_entry = self._watcher.t_classify_entry
@@ -247,6 +260,13 @@ class TuningTrialLogger:
             'contact_hold_time': trial.contact_hold_time, 'classify_time': trial.classify_time,
             'classification_force_settle_time': trial.classification_force_settle_time,
             'wrench_filter_window': trial.wrench_filter_window,
+            'classification_force_avg_time': trial.classification_force_avg_time,
+            'classification_max_force_rate': trial.classification_max_force_rate,
+            'classification_advance_fraction': trial.classification_advance_fraction,
+            'classification_timeout': trial.classification_timeout,
+            'classification_decision': self._classification_decision,
+            'decision_label': dec_label, 'decision_force_n': dec_force,
+            'decision_classify_s': dec_s, 'decision_detail': dec_detail,
             't_goal_sent': t_goal_sent,
             't_probe_entry': t_probe_entry if t_probe_entry is not None else NAN,
             't_contact_onset': t_contact_onset,

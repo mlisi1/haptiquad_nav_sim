@@ -49,3 +49,9 @@ float64 contact_hold_time
 float64 classify_time
 float64 classification_force_settle_time
 int32   wrench_filter_window
+# 'event' decision parameters (contact_probe.yaml classification_*): swept
+# or, when not swept, contact_probe_manager's own value for the trial.
+float64 classification_force_avg_time
+float64 classification_max_force_rate
+float64 classification_advance_fraction
+float64 classification_timeout

@@ -3,7 +3,9 @@
 # haptiquad_nav/config/contact_probe.yaml is loaded — read via plain
 # rospy.get_param('key', default) in every eval script.
 
-experiment_tag: "mass_mu_final"
+# mass_mu_final: 'window' rule (the first paper runs). mass_mu_event: the
+# 'event' rule and hardware speeds now in contact_probe.yaml.
+experiment_tag: "mass_mu_event"
 
 # Where the eval object is spawned each trial, relative to the robot's pose
 # right after that trial's reset (read fresh from /slam/pose every time,

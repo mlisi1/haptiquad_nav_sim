@@ -13,6 +13,9 @@
        roslaunch haptiquad_nav_eval eval_sweep.launch tag:=run_2026_08_31 -->
   <arg name="tag" default=""/>
   <param name="experiment_tag" value="$(arg tag)" if="$(eval tag != '')"/>
+  <!-- Smoke test: run about this many trials spread over the sweep (0 = all). -->
+  <arg name="smoke_trials" default="0"/>
+  <param name="smoke_trials" value="$(arg smoke_trials)"/>
 
   <node name="trial_logger" pkg="haptiquad_nav_eval"
         type="trial_logger.py" output="screen"/>

@@ -36,6 +36,24 @@ G = 9.81  # m/s^2, matches gravity_z in haptiquad_anymal_bringup/config/default.
 
 # ── SDF generation ──────────────────────────────────────────────────────────
 
+def smoke_subset(combos, group=1):
+    """Smoke-test mode (global param smoke_trials, run_sweep.sh SMOKE_TRIALS):
+    keep about smoke_trials trials spread evenly over the full sweep, in
+    blocks of `group` consecutive trials (the arms of one combination), so
+    both ends of every grid are exercised. 0 = the whole sweep."""
+    n = int(rospy.get_param('smoke_trials', 0) or 0)
+    if n <= 0 or n >= len(combos):
+        return combos
+    blocks = [combos[i:i + group] for i in range(0, len(combos), group)]
+    k = max(1, n // group)
+    if k >= len(blocks):
+        return combos
+    idx = [round(i * (len(blocks) - 1) / max(1, k - 1)) for i in range(k)]
+    out = [c for i in sorted(set(idx)) for c in blocks[i]]
+    rospy.logwarn('[smoke] smoke_trials=%d: running %d of %d trials', n, len(out), len(combos))
+    return out
+
+
 def _box_inertia(m, sx, sy, sz):
     return (m / 12.0 * (sy**2 + sz**2),
             m / 12.0 * (sx**2 + sz**2),
@@ -443,6 +461,48 @@ class GoalCompletionWatcher:
     def reached(self):
         return (self._within_tol_since is not None and
                 (rospy.Time.now() - self._within_tol_since).to_sec() >= self._settle)
+
+
+class DecisionWatcher:
+    """Last /haptiquad_nav/classification_decision of the current trial
+    (contact_probe_manager publishes one per decision, right before leaving
+    CLASSIFYING): "<MOVABLE|SOLID> <force N> <seconds in CLASSIFYING>
+    <detail>". The force is what the rule compared with the threshold
+    (window: settled mean; event: mean of the last
+    classification_force_avg_time). A CLASSIFYING exit with no decision
+    message is not a classification (e.g. the probe goal was aborted), even
+    though the state sequence alone would read it as MOVABLE.
+
+    Topic and state messages are not ordered with respect to each other, so
+    get() waits briefly for a decision that has not arrived yet."""
+
+    def __init__(self):
+        self._msg = None
+        self._armed_at = None
+        rospy.Subscriber('/haptiquad_nav/classification_decision', String, self._cb,
+                         queue_size=5)
+
+    def arm(self):
+        self._msg = None
+        self._armed_at = rospy.Time.now()
+
+    def _cb(self, msg):
+        if self._armed_at is not None:
+            self._msg = msg.data
+
+    def get(self, wait_s=0.5):
+        """(label, force_n, classify_s, detail); label '' if none arrived."""
+        t0 = rospy.Time.now()
+        while (self._msg is None and not rospy.is_shutdown()
+               and (rospy.Time.now() - t0).to_sec() < wait_s):
+            rospy.sleep(0.02)
+        if self._msg is None:
+            return '', float('nan'), float('nan'), ''
+        parts = self._msg.split(' ', 3)
+        try:
+            return parts[0], float(parts[1]), float(parts[2]), parts[3] if len(parts) > 3 else ''
+        except (IndexError, ValueError):
+            return '', float('nan'), float('nan'), self._msg
 
 
 class ClassificationWatcher:

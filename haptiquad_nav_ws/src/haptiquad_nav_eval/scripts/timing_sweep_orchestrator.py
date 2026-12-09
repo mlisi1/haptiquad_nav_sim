@@ -53,7 +53,7 @@ from std_msgs.msg import Float64
 from std_srvs.srv import SetBool
 from geometry_msgs.msg import PolygonStamped, Point32
 
-from haptiquad_nav_eval.trial_core import (ObjectSpawner, SimReset, GoalSender, PoseCache,
+from haptiquad_nav_eval.trial_core import (smoke_subset, ObjectSpawner, SimReset, GoalSender, PoseCache,
                                            StateWatcher, GoalCompletionWatcher,
                                            SimHealthMonitor, RealTimeFactorController,
                                            plan_object_and_goal)
@@ -107,6 +107,7 @@ class TimingSweepOrchestrator:
             for _ in range(self._repeats)
             for arm in ARMS
         ]
+        self._combos = smoke_subset(self._combos, group=len(ARMS))
         rospy.loginfo('[TimingSweep] %d trials queued (%d lengths × %d arms × %d repeats).',
                       len(self._combos), len(self._lengths), len(ARMS), self._repeats)
 

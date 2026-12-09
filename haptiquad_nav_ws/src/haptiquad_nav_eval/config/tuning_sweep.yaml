@@ -19,7 +19,9 @@
 # downstream navigation, not classification time, and the mass/mu sweep
 # already covers them.
 
-experiment_tag: "tuning_sweep_02"
+# tuning_sweep_02: 'window' rule (the first paper runs). tuning_event: the
+# 'event' rule and hardware speeds now in contact_probe.yaml.
+experiment_tag: "tuning_event"
 
 # ── Fixed object (single size, NOT swept -- this experiment is about
 # contact-probe timing parameters, not obstacle geometry) ──────────────────
@@ -29,10 +31,12 @@ size_y: 0.5
 size_z: 1.0
 
 # Mass/mu for each arm -- confirmed MOVABLE/SOLID across the whole mass/mu
-# sweep. The movable point matches movable_box_* in mixed_obstacles_test.world;
-# note timing_sweep.yaml's movable arm now uses 15kg instead.
-movable_mass_kg: 5.0
-movable_mu: 0.1
+# sweep. Movable: 20kg, mu 0.2 (mu*m*g = 39N). tuning_sweep_02 used 5kg, mu 0.1
+# (4.9N): at the hardware probe speed (0.12 m/s) that box slides away below the
+# 12N contact threshold and contact is never confirmed (as the plastic box +10kg
+# on the platform on hardware), so it would not test the classifier at all.
+movable_mass_kg: 20.0
+movable_mu: 0.2
 solid_mass_kg: 200.0
 solid_mu: 0.8
 
@@ -45,41 +49,46 @@ settle_time: 1.0
 reset_settle_time: 1.5
 
 # ── Full-factorial grid ────────────────────────────────────────────────────
-# EVERY combination of the values below is run (tuning_sweep_01 was
-# one-at-a-time, which misses interactions -- e.g. a short contact_hold_time
-# may only be safe with a large wrench_filter_window). The grid size
-# multiplies, so each list is kept short, using what tuning_sweep_01 showed:
-#   - wrench_filter_window and probe_distance barely moved timing or
-#     accuracy -> 2 values each.
-#   - probe_distance <= 0.55 never triggers (nearest return is always >
-#     cloud_range_min 0.55m); must also stay < slow_approach_distance (0.7m).
-#   - contact_hold_time is the biggest time lever and the one that starts
-#     accepting gait noise when short -> 4 values.
-#   - classification_force_settle_time must leave >= min_settled_window_s
-#     of the classify_time window to average over; violating combinations
-#     are skipped (none with the grids below).
-# 3 x 2 x 4 x 3 x 3 x 2 = 432 combinations x 2 arms x repeats.
+# EVERY combination of the values below is run. Grid for the 'event' rule,
+# centred on the hardware values (probe 0.12 m/s, hold 0.4 s, classify_time
+# 0.6 s, force average 0.4 s, max force rate 20 N/s, filter 50 samples):
+#   - probe_speed: the time lever and what the window rule failed on; stays
+#     <= slow_approach_speed (0.15), or the robot speeds up again inside
+#     probe_distance.
+#   - contact_hold_time: gait-noise rejection vs detection of light objects.
+#   - classify_time: with 'event', the minimum time in CLASSIFYING before
+#     MOVABLE can be called.
+#   - classification_force_avg_time: how fast SOLID fires after the force
+#     reaches the threshold (and how much an impact spike counts).
+#   - classification_max_force_rate: how flat the force must be for MOVABLE
+#     (a box still being loaded or tipping is rising).
+#   - wrench_filter_window: as before.
+# Fixed (contact_probe.yaml, logged per row): probe_distance 0.70,
+# classification_force_settle_time 0.2, classification_advance_fraction 0.5,
+# classification_timeout 4.0.
+# 4 x 3 x 3 x 2 x 3 x 2 = 432 combinations x 2 arms x repeats.
 # sweep_params fixes the iteration order (a loaded rosparam dict's key order
-# is not guaranteed).
+# is not guaranteed). Any key of OVERRIDE_TOPICS in
+# tuning_sweep_orchestrator.py can be swept.
 sweep_params:
   - probe_speed
-  - probe_distance
   - contact_hold_time
   - classify_time
-  - classification_force_settle_time
+  - classification_force_avg_time
+  - classification_max_force_rate
   - wrench_filter_window
 
 param_grids:
-  probe_speed: [0.20, 0.30, 0.40]                      # [m/s]
-  probe_distance: [0.60, 0.65]                         # [m]
-  contact_hold_time: [0.2, 0.4, 0.6, 1.0]              # [s]
-  classify_time: [0.45, 0.6, 0.9]                      # [s]
-  classification_force_settle_time: [0.1, 0.2, 0.3]   # [s]
-  wrench_filter_window: [25, 50]                       # [samples]
+  probe_speed: [0.06, 0.09, 0.12, 0.15]               # [m/s]
+  contact_hold_time: [0.2, 0.4, 0.6]                  # [s]
+  classify_time: [0.4, 0.6, 0.9]                      # [s]
+  classification_force_avg_time: [0.2, 0.4]          # [s]
+  classification_max_force_rate: [10.0, 20.0, 40.0]  # [N/s]
+  wrench_filter_window: [25, 50]                      # [samples]
 
 min_settled_window_s: 0.15   # [s] classify_time - settle_time lower bound
 
-# 432 x 2 arms x 2 = 1728 trials (~7h at the ~15s/trial seen so far). Every
+# 432 x 2 arms x 2 = 1728 trials (tuning_sweep_02: ~20s/trial). Every
 # combination gets 4 trials (2 per arm); each "vs param" main-effect point
 # pools hundreds. Re-run the best few combinations from combo_ranking.csv
 # with more repeats before committing to one.

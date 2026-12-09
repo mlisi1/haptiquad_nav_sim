@@ -80,7 +80,7 @@ from diagnostic_msgs.msg import DiagnosticArray
 from actionlib_msgs.msg import GoalStatusArray, GoalStatus
 from haptiquad_msgs.msg import ResidualErrorStamped
 from haptiquad_nav_eval.msg import TrialStart
-from haptiquad_nav_eval.trial_core import SimHealthMonitor
+from haptiquad_nav_eval.trial_core import SimHealthMonitor, DecisionWatcher
 
 
 def _default_results_dir():
@@ -119,6 +119,12 @@ SUMMARY_FIELDS = [
     'delta_d_classify_window',
     'peak_fx', 'peak_fy', 'peak_fz', 'peak_tx', 'peak_ty', 'peak_tz',
     'classified_label', 'classification_mode', 'end_reason',
+    # From contact_probe_manager's /haptiquad_nav/classification_decision:
+    # the rule in use ('window' | 'event'), the label it decided (empty if
+    # CLASSIFYING was left without a decision, e.g. an aborted probe goal),
+    # the force it compared with the threshold, and its own explanation.
+    'classification_decision', 'decision_label', 'decision_force_n',
+    'decision_classify_s', 'decision_detail',
     # Set by SimHealthMonitor (trial_core.py) if a Gazebo physics
     # explosion/teleport, tip-over, out-of-range height, or a stall (no
     # progress while contact_probe_manager expected forward motion) was
@@ -170,6 +176,8 @@ class TrialLogger:
         # mode (or vice versa) during offline analysis.
         self._classification_mode = rospy.get_param(
             '/contact_probe_manager/classification_mode', 'force')
+        self._classification_decision = rospy.get_param(
+            '/contact_probe_manager/classification_decision', 'window')
         # Watchdog must exceed the orchestrator's own trial_timeout so a clean
         # state-driven finish always wins the race under normal conditions.
         self._watchdog_s = rospy.get_param('trial_timeout', 60.0) + 15.0
@@ -211,6 +219,7 @@ class TrialLogger:
         self._loop_rates = []
         self._latencies = []
         self._health = SimHealthMonitor()
+        self._decision = DecisionWatcher()
 
         rospy.Subscriber('/haptiquad_nav_eval/trial_start', TrialStart,
                          self._trial_start_cb, queue_size=1)
@@ -350,6 +359,7 @@ class TrialLogger:
         self._latencies = []
         self._latest_move_base_status = None
         self._health.arm()
+        self._decision.arm()
 
         if self._watchdog_timer is not None:
             self._watchdog_timer.shutdown()
@@ -485,6 +495,11 @@ class TrialLogger:
         else:
             classified_label = 'INCOMPLETE'   # watchdog fired before CONTACT_PROBE was ever seen
 
+        if self._t_classify_exit is not None:
+            dec_label, dec_force, dec_s, dec_detail = self._decision.get()
+        else:
+            dec_label, dec_force, dec_s, dec_detail = '', NAN, NAN, ''
+
         t_contact_onset = (self._t_classify_entry - self._contact_hold_time
                            if self._t_classify_entry is not None else NAN)
         t_probe_to_classify_exit = (
@@ -531,6 +546,9 @@ class TrialLogger:
             'peak_tx': self._peak['tx'], 'peak_ty': self._peak['ty'], 'peak_tz': self._peak['tz'],
             'classified_label': classified_label,
             'classification_mode': self._classification_mode,
+            'classification_decision': self._classification_decision,
+            'decision_label': dec_label, 'decision_force_n': dec_force,
+            'decision_classify_s': dec_s, 'decision_detail': dec_detail,
             'end_reason': end_reason,
             'sim_anomaly': self._health.anomaly() or '',
             't_goal_sent': t_goal_sent,

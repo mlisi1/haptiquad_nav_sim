@@ -18,10 +18,11 @@ Per trial:
      (SimReset), same as the other two orchestrators.
   2. Explicitly set contact_probe_manager's probing bypass ON (there is no
      "classical" arm in this experiment -- probing always runs) and publish
-     overrides for all six tunable parameters, set to this trial's
+     overrides for every swept parameter, set to this trial's
      combination. Always published explicitly every trial, never left over from a
      previous trial's override -- same discipline as
-     timing_sweep_orchestrator.py's radius overrides.
+     timing_sweep_orchestrator.py's radius overrides. Tunable parameters that
+     are not swept keep contact_probe.yaml's value (read back and logged).
   3. Spawn the (fixed-size) object, publish TuningTrialStart, send the
      approach goal.
   4. Wait for ClassificationWatcher.resolved() (CLASSIFYING has been
@@ -43,7 +44,7 @@ import rospy
 from std_msgs.msg import Float64
 from std_srvs.srv import SetBool
 
-from haptiquad_nav_eval.trial_core import (ObjectSpawner, SimReset, GoalSender, PoseCache,
+from haptiquad_nav_eval.trial_core import (smoke_subset, ObjectSpawner, SimReset, GoalSender, PoseCache,
                                            ClassificationWatcher, SimHealthMonitor,
                                            RealTimeFactorController, plan_object_and_goal)
 from haptiquad_nav_eval.msg import TuningTrialStart
@@ -59,6 +60,14 @@ OVERRIDE_TOPICS = {
     'classification_force_settle_time':
         '/contact_probe_manager/classification_force_settle_time_override',
     'wrench_filter_window': '/contact_probe_manager/wrench_filter_window_override',
+    # 'event' decision rule
+    'classification_force_avg_time':
+        '/contact_probe_manager/classification_force_avg_time_override',
+    'classification_max_force_rate':
+        '/contact_probe_manager/classification_max_force_rate_override',
+    'classification_advance_fraction':
+        '/contact_probe_manager/classification_advance_fraction_override',
+    'classification_timeout': '/contact_probe_manager/classification_timeout_override',
 }
 
 
@@ -90,9 +99,11 @@ class TuningSweepOrchestrator:
         self._min_avg_window = rospy.get_param('min_settled_window_s', 0.15)
         self._speed_factor = rospy.get_param('speed_factor', 1.0)
 
-        missing = [p for p in OVERRIDE_TOPICS if p not in self._param_grids]
-        if missing:
-            raise RuntimeError('[TuningSweep] param_grids is missing %s' % missing)
+        unknown = [p for p in self._sweep_params if p not in OVERRIDE_TOPICS]
+        missing = [p for p in self._sweep_params if p not in self._param_grids]
+        if unknown or missing:
+            raise RuntimeError('[TuningSweep] sweep_params not tunable: %s; without a grid: %s'
+                               % (unknown, missing))
 
         grid = [dict(zip(self._sweep_params, values))
                 for values in itertools.product(*(self._param_grids[p] for p in self._sweep_params))]
@@ -106,6 +117,7 @@ class TuningSweepOrchestrator:
             for combo_id, combo in enumerate(valid)
             for arm in ARMS
         ]
+        self._combos = smoke_subset(self._combos, group=len(ARMS))
         rospy.loginfo(
             '[TuningSweep] %d trials queued (%d combinations, %d dropped by the settle/classify '
             'constraint, x %d arms x %d repeats; grid sizes: %s).',
@@ -172,7 +184,10 @@ class TuningSweepOrchestrator:
             import yaml
             params = {'design': 'full_factorial', 'min_settled_window_s': self._min_avg_window,
                       'param_grids': self._param_grids, 'repeats': self._repeats,
-                     'sweep_params': self._sweep_params, 'speed_factor': self._speed_factor}
+                      'sweep_params': self._sweep_params, 'speed_factor': self._speed_factor,
+                      'classification_decision': self._fixed('classification_decision'),
+                      'fixed': {p: self._fixed(p) for p in OVERRIDE_TOPICS
+                                if p not in self._sweep_params}}
             with open(path, 'w') as f:
                 yaml.safe_dump(params, f, sort_keys=True)
             rospy.loginfo('[TuningSweep] Saved sweep config to %s', path)
@@ -237,11 +252,23 @@ class TuningSweepOrchestrator:
         for filename, e in errors:
             rospy.logwarn('[TuningSweep] Skipped plot %s: %s', filename, e)
 
+    def _fixed(self, param):
+        """contact_probe_manager's own value of a tunable parameter."""
+        return rospy.get_param('/contact_probe_manager/%s' % param, float('nan'))
+
+    def _value(self, combo, param):
+        return combo[param] if param in combo else self._fixed(param)
+
     def _valid(self, combo):
         """The settled force is averaged from classification_force_settle_time
         to classify_time; skip combinations leaving less than
-        min_settled_window_s of window to average over."""
-        return (combo['classify_time'] - combo['classification_force_settle_time']
+        min_settled_window_s of window to average over. (Only binding for
+        the 'window' rule; with 'event' classify_time is the minimum time
+        before MOVABLE, but the constraint is harmless.)"""
+        if 'classify_time' not in combo and 'classification_force_settle_time' not in combo:
+            return True
+        return (self._value(combo, 'classify_time')
+                - self._value(combo, 'classification_force_settle_time')
                 >= self._min_avg_window - 1e-9)
 
     def _publish_param_overrides(self, combo):
@@ -311,7 +338,8 @@ class TuningSweepOrchestrator:
         msg.approach_angle = 0.0
         msg.robot_origin_x, msg.robot_origin_y, msg.robot_origin_yaw = rx, ry, ryaw
         msg.combo_id = combo_id
-        for p, v in combo.items():
+        for p in OVERRIDE_TOPICS:
+            v = self._value(combo, p)
             if p == 'wrench_filter_window':
                 setattr(msg, p, int(round(v)))
             else:

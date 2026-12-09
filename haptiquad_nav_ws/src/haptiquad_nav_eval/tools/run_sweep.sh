@@ -23,7 +23,10 @@
 # environment.
 #
 # Env overrides: MAX_ATTEMPTS (default 20), STALL_MIN (minutes without a new
-# completed trial before restarting, default 10), SKIP_BUILD=1.
+# completed trial before restarting, default 10), SKIP_BUILD=1,
+# COMPOSE_FILE=compose.headless.yaml (hosts without X display/GPU runtime),
+# SMOKE_TRIALS=N (smoke test: ~N trials spread evenly over the sweep; the
+# default tag becomes <tag>_smoke so a full run's tag is never touched).
 
 set -u
 
@@ -34,7 +37,7 @@ GZ_PORT=11445
 
 # ─────────────────────────────── inner (container) ──────────────────────────
 if [[ "${1:-}" == "--inner" ]]; then
-  launch_file=$2; tag=$3; attempt=$4; stall_min=$5
+  launch_file=$2; tag=$3; attempt=$4; stall_min=$5; smoke_trials=${6:-0}
   tag_dir=$WS_CONTAINER/src/haptiquad_nav_eval/.results/$tag
   log_dir=$tag_dir/runner_logs/attempt_$attempt
   mkdir -p "$log_dir"
@@ -112,7 +115,7 @@ if [[ "${1:-}" == "--inner" ]]; then
   wait_for 120 "e-stop clear + walk mode" init_done || exit 3
   sleep 5
 
-  start eval roslaunch haptiquad_nav_eval "$launch_file" tag:="$tag"
+  start eval roslaunch haptiquad_nav_eval "$launch_file" tag:="$tag" smoke_trials:="$smoke_trials"
   eval_pid=${pids[-1]}
 
   sample() { python3 $WS_CONTAINER/src/haptiquad_nav_eval/tools/sweep_status.py --sample "$tag_dir"; }
@@ -152,11 +155,13 @@ if [[ "${1:-}" == "status" ]]; then
 fi
 
 case "${1:-}" in
-  mass)   launch_file=eval_sweep.launch;        default_tag=mass_mu_final ;;
-  tuning) launch_file=eval_tuning_sweep.launch; default_tag=tuning_sweep_02 ;;
-  timing) launch_file=eval_timing_sweep.launch; default_tag=timing_final ;;
+  mass)   launch_file=eval_sweep.launch;        default_tag=mass_mu_event ;;
+  tuning) launch_file=eval_tuning_sweep.launch; default_tag=tuning_event ;;
+  timing) launch_file=eval_timing_sweep.launch; default_tag=timing_event ;;
   *) echo "usage: $0 <mass|tuning|timing> [tag]  |  $0 status [tag...]" >&2; exit 2 ;;
 esac
+smoke_trials=${SMOKE_TRIALS:-0}
+(( smoke_trials > 0 )) && default_tag=${default_tag}_smoke
 tag=${2:-$default_tag}
 max_attempts=${MAX_ATTEMPTS:-20}
 stall_min=${STALL_MIN:-10}
@@ -174,7 +179,7 @@ fi
 
 if ! docker ps --format '{{.Names}}' | grep -qx $CONTAINER; then
   hlog "starting container"
-  docker compose -f "$repo/compose.yaml" up -d || exit 1
+  docker compose -f "$repo/${COMPOSE_FILE:-compose.yaml}" up -d || exit 1
 fi
 
 mkdir -p "$tag_dir_host/runner_logs"
@@ -186,14 +191,14 @@ trap 'hlog "stopping"; kill -INT "$(cat "$tag_dir_host/runner_logs/inner.pid" 2>
 if [[ -z "${SKIP_BUILD:-}" ]]; then
   hlog "building"
   docker exec $CONTAINER bash -c "source /opt/ros/noetic/setup.bash && source $WS_CONTAINER/devel/setup.bash \
-    && cd $WS_CONTAINER && catkin_make --pkg haptiquad_ros haptiquad_nav haptiquad_nav_eval haptiquad_anymal_bringup" \
+    && cd $WS_CONTAINER && catkin_make --pkg haptiquad haptiquad_ros haptiquad_nav haptiquad_nav_eval haptiquad_anymal_bringup" \
     > "$tag_dir_host/runner_logs/build.log" 2>&1 \
     || { hlog "build failed, see $tag_dir_host/runner_logs/build.log"; exit 1; }
 fi
 
 for ((attempt = 1; attempt <= max_attempts; attempt++)); do
   hlog "$tag: attempt $attempt/$max_attempts"
-  docker exec $CONTAINER bash "$inner" --inner "$launch_file" "$tag" "$attempt" "$stall_min"
+  docker exec $CONTAINER bash "$inner" --inner "$launch_file" "$tag" "$attempt" "$stall_min" "$smoke_trials"
   rc=$?
   if [[ -f $tag_dir_host/DONE ]]; then hlog "$tag: done ($(cat "$tag_dir_host/DONE" | tr -d '\n') trials)"; exit 0; fi
   [[ $rc == 4 ]] && { hlog "interrupted"; exit 4; }

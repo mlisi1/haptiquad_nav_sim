@@ -34,7 +34,7 @@ import os
 import rospkg
 import rospy
 
-from haptiquad_nav_eval.trial_core import (ObjectSpawner, SimReset, GoalSender, PoseCache,
+from haptiquad_nav_eval.trial_core import (smoke_subset, ObjectSpawner, SimReset, GoalSender, PoseCache,
                                            StateWatcher, SimHealthMonitor,
                                            RealTimeFactorController, plan_object_and_goal)
 from haptiquad_nav_eval.plotting import generate_all as generate_all_plots
@@ -80,6 +80,7 @@ class SweepOrchestrator:
             for off in offsets
             for _ in range(self._repeats)
         ]
+        self._combos = smoke_subset(self._combos)
         rospy.loginfo('[SweepOrchestrator] %d trials queued.', len(self._combos))
 
         results_dir = rospy.get_param('results_dir', _default_results_dir())
