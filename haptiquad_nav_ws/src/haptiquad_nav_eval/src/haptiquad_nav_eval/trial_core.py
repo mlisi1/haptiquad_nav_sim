@@ -85,6 +85,8 @@ def make_sdf(name, geometry, mass, mu, size_x, size_y, size_z):
     return '''<?xml version="1.0"?>
 <sdf version="1.6">
   <model name="%(name)s">
+    <!-- ODE auto-disable would put a slowly pushed object to sleep; keep it awake -->
+    <allow_auto_disable>false</allow_auto_disable>
     <link name="link">
       <inertial>
         <mass>%(mass)s</mass>
