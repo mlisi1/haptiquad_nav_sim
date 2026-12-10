@@ -4,8 +4,9 @@
 # rospy.get_param('key', default) in every eval script.
 
 # mass_mu_final: 'window' rule (the first paper runs). mass_mu_event: the
-# 'event' rule and hardware speeds now in contact_probe.yaml.
-experiment_tag: "mass_mu_event"
+# 'event' rule and hardware speeds now in contact_probe.yaml, but movable objects
+# locked by ODE auto-disable (invalid). mass_mu_event2: same, auto-disable off.
+experiment_tag: "mass_mu_event2"
 
 # Where the eval object is spawned each trial, relative to the robot's pose
 # right after that trial's reset (read fresh from /slam/pose every time,

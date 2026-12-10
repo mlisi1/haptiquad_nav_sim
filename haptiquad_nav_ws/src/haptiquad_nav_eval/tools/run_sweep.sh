@@ -155,9 +155,9 @@ if [[ "${1:-}" == "status" ]]; then
 fi
 
 case "${1:-}" in
-  mass)   launch_file=eval_sweep.launch;        default_tag=mass_mu_event ;;
-  tuning) launch_file=eval_tuning_sweep.launch; default_tag=tuning_event ;;
-  timing) launch_file=eval_timing_sweep.launch; default_tag=timing_event ;;
+  mass)   launch_file=eval_sweep.launch;        default_tag=mass_mu_event2 ;;
+  tuning) launch_file=eval_tuning_sweep.launch; default_tag=tuning_event2 ;;
+  timing) launch_file=eval_timing_sweep.launch; default_tag=timing_event2 ;;
   *) echo "usage: $0 <mass|tuning|timing> [tag]  |  $0 status [tag...]" >&2; exit 2 ;;
 esac
 smoke_trials=${SMOKE_TRIALS:-0}

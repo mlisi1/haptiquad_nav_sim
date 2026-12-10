@@ -20,8 +20,9 @@
 # already covers them.
 
 # tuning_sweep_02: 'window' rule (the first paper runs). tuning_event: the
-# 'event' rule and hardware speeds now in contact_probe.yaml.
-experiment_tag: "tuning_event"
+# 'event' rule and hardware speeds now in contact_probe.yaml, but movable objects
+# locked by ODE auto-disable (invalid). tuning_event2: same, auto-disable off.
+experiment_tag: "tuning_event2"
 
 # ── Fixed object (single size, NOT swept -- this experiment is about
 # contact-probe timing parameters, not obstacle geometry) ──────────────────
@@ -31,12 +32,12 @@ size_y: 0.5
 size_z: 1.0
 
 # Mass/mu for each arm -- confirmed MOVABLE/SOLID across the whole mass/mu
-# sweep. Movable: 10kg, mu 0.2 (mu*m*g = 20N), same as timing_sweep.yaml (20kg
-# mu 0.2 did not always break free at 0.12 m/s in Gazebo). tuning_sweep_02 used 5kg, mu 0.1
+# sweep. Movable: 20kg, mu 0.2 (mu*m*g = 39N), same as timing_sweep.yaml (see the
+# note there on ODE auto-disable). tuning_sweep_02 used 5kg, mu 0.1
 # (4.9N): at the hardware probe speed (0.12 m/s) that box slides away below the
 # 12N contact threshold and contact is never confirmed (as the plastic box +10kg
 # on the platform on hardware), so it would not test the classifier at all.
-movable_mass_kg: 10.0
+movable_mass_kg: 20.0
 movable_mu: 0.2
 solid_mass_kg: 200.0
 solid_mu: 0.8
